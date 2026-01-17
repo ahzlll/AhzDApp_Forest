@@ -1,0 +1,1166 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>森之契约 (Forest Contract)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.7.0/ethers.umd.min.js"></script>
+    <style>
+      @import url("https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;500;700&display=swap");
+
+      body {
+        font-family: "Noto Sans SC", sans-serif;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 1.5rem;
+        background-image: linear-gradient(
+            180deg,
+            rgba(10, 40, 20, 0.7),
+            rgba(10, 20, 10, 0.9)
+          ),
+          url("image/background.jpg");
+        background-size: cover;
+        background-position: center;
+        background-attachment: fixed;
+        color: #022c22;
+      }
+
+      .bg-forest-card {
+        background: radial-gradient(circle at top, #ecfdf5 0%, #d1fae5 40%)
+          border-box;
+      }
+
+      .plant-float {
+        animation: floating 6s ease-in-out infinite;
+      }
+      @keyframes floating {
+        0%,
+        100% {
+          transform: translateY(0px) rotate(0deg);
+        }
+        50% {
+          transform: translateY(-10px) rotate(2deg);
+        }
+      }
+      .progress-fill {
+        transition: width 1s ease-in-out;
+      }
+
+      .glow-orb {
+        background: radial-gradient(
+          circle,
+          rgba(167, 243, 208, 0.9),
+          transparent 70%
+        );
+        filter: blur(1px);
+      }
+
+      .main-shell {
+        min-height: 100vh;
+      }
+
+      @media (max-height: 860px) {
+        .main-shell {
+          transform: scale(0.94);
+          transform-origin: center center;
+        }
+      }
+
+      @media (max-height: 740px) {
+        .main-shell {
+          transform: scale(0.86);
+        }
+      }
+
+      .tree-celebrate {
+        animation: treeCelebrate 1.2s ease-out;
+      }
+
+      @keyframes treeCelebrate {
+        0% {
+          transform: scale(1) rotate(0deg);
+          filter: drop-shadow(0 0 0 rgba(167, 243, 208, 0));
+        }
+        40% {
+          transform: scale(1.15) rotate(-3deg);
+          filter: drop-shadow(0 0 16px rgba(167, 243, 208, 0.9));
+        }
+        70% {
+          transform: scale(1.08) rotate(2deg);
+          filter: drop-shadow(0 0 10px rgba(167, 243, 208, 0.7));
+        }
+        100% {
+          transform: scale(1) rotate(0deg);
+          filter: drop-shadow(0 0 0 rgba(167, 243, 208, 0));
+        }
+      }
+
+      /* 庆祝动画：烟花 + 下落的植物 */
+      .celebrate-overlay {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 50;
+      }
+
+      .celebrate-firework {
+        position: absolute;
+        width: 14rem;
+        height: 14rem;
+        border-radius: 9999px;
+        border: 2px solid rgba(52, 211, 153, 0.8);
+        box-shadow: 0 0 25px rgba(52, 211, 153, 0.8);
+        animation: firework-burst 1.4s ease-out forwards;
+      }
+
+      @keyframes firework-burst {
+        0% {
+          transform: scale(0);
+          opacity: 0.9;
+        }
+        70% {
+          transform: scale(1);
+          opacity: 1;
+        }
+        100% {
+          transform: scale(1.25);
+          opacity: 0;
+        }
+      }
+
+      .celebrate-fall {
+        position: absolute;
+        top: -10%;
+        font-size: 2.3rem;
+        animation: celebrate-fall 2.2s linear forwards;
+      }
+
+      @keyframes celebrate-fall {
+        0% {
+          transform: translateY(-10vh) translateX(0) rotate(0deg);
+          opacity: 0;
+        }
+        10% {
+          opacity: 1;
+        }
+        100% {
+          transform: translateY(120vh) translateX(40px) rotate(25deg);
+          opacity: 0;
+        }
+      }
+    </style>
+  </head>
+  <body class="relative overflow-x-hidden overflow-y-auto">
+    <script>
+      // ALTAR_ADDRESS 将指向新的 ForestAltar 合约地址（接收 SepETH 并记录 EXP）
+      const CONTRACT_ADDRESS = "0x6d9FdA0A634a457F23478EAc9eeB2551B7e2CB5b";
+      const ALTAR_ADDRESS = CONTRACT_ADDRESS;
+      const CONTRACT_ABI = [
+        // 记录 EXP 和已种植棵树数的合约
+        "function EXP_PER_TREE() public view returns (uint256)",
+        "function NUTRIENT_UNIT_WEI() public view returns (uint256)",
+        "function plantedCount(address) public view returns (uint256)",
+        "function exp(address) public view returns (uint256)",
+        "function pendingRewards(address) public view returns (uint256)",
+        "function owner() public view returns (address)",
+        "function getBalance() public view returns (uint256)",
+        "function depositToPool() external payable",
+        "function withdraw(address payable to, uint256 amountWei) external",
+        "function claimReward() external",
+      ];
+
+      // 进化阶段：从 0 → 500 经验，一共 6 个明显关卡
+      const EVOLUTION_STAGES = [
+        {
+          level: 0,
+          name: "待觉醒的种子",
+          icon: "🌱",
+          min: 0,
+          desc: "一切尚未开始，等待第一缕养分",
+        },
+        {
+          level: 1,
+          name: "破土的嫩芽",
+          icon: "🌿",
+          min: 100,
+          desc: "嫩芽破土而出，森林苏醒了一点点",
+        },
+        {
+          level: 2,
+          name: "舒展的幼苗",
+          icon: "🍃",
+          min: 200,
+          desc: "叶片舒展，开始感知风与光",
+        },
+        {
+          level: 3,
+          name: "坚韧的小树",
+          icon: "🌳",
+          min: 300,
+          desc: "树干渐粗，已经可以遮挡部分风雨",
+        },
+        {
+          level: 4,
+          name: "繁茂的大树",
+          icon: "🌴",
+          min: 400,
+          desc: "枝繁叶茂，成为一小片森林的中心",
+        },
+        {
+          level: 5,
+          name: "森之古树",
+          icon: "🌲",
+          min: 500,
+          desc: "森林的守护者，真正的终极形态",
+        },
+      ];
+
+      // 经验值总上限：取最后一个阶段需要的经验
+      const MAX_EXP = EVOLUTION_STAGES[EVOLUTION_STAGES.length - 1].min;
+    </script>
+
+    <!-- 浮动植物装饰 -->
+    <div
+      class="pointer-events-none select-none plant-float text-4xl md:text-5xl absolute -left-4 top-10 md:left-10 text-emerald-100"
+    >
+      🌿
+    </div>
+    <div
+      class="pointer-events-none select-none plant-float text-4xl md:text-5xl absolute right-4 bottom-10 md:right-16 text-emerald-100"
+      style="animation-delay: 1.5s"
+    >
+      🍀
+    </div>
+    <div
+      class="pointer-events-none select-none plant-float text-3xl absolute left-1/2 bottom-4 text-emerald-100"
+      style="animation-delay: 3s"
+    >
+      🌸
+    </div>
+    <div
+      class="pointer-events-none select-none plant-float text-4xl md:text-5xl absolute right-1/3 top-3 text-emerald-100/90"
+      style="animation-delay: 4.5s"
+    >
+      🌲
+    </div>
+    <div
+      class="pointer-events-none select-none plant-float text-3xl md:text-4xl absolute left-6 md:left-24 bottom-24 text-emerald-100/80"
+      style="animation-delay: 6s"
+    >
+      🍃
+    </div>
+    <div
+      class="pointer-events-none select-none plant-float text-3xl absolute left-8 top-1/3 text-emerald-100/80"
+      style="animation-delay: 0.8s"
+    >
+      🌸
+    </div>
+    <div
+      class="pointer-events-none select-none plant-float text-3xl absolute right-10 top-1/4 text-emerald-100/70"
+      style="animation-delay: 2.2s"
+    >
+      🍀
+    </div>
+    <div
+      class="pointer-events-none select-none plant-float text-3xl absolute left-1/4 bottom-10 text-emerald-100/75"
+      style="animation-delay: 3.4s"
+    >
+      🌱
+    </div>
+    <div
+      class="pointer-events-none select-none plant-float text-3xl absolute right-1/4 bottom-6 text-emerald-100/85"
+      style="animation-delay: 4.1s"
+    >
+      🌸
+    </div>
+    <div
+      class="pointer-events-none select-none plant-float text-2xl absolute left-10 md:left-28 top-3/4 text-emerald-100/70"
+      style="animation-delay: 5.3s"
+    >
+      🍀
+    </div>
+    <div
+      class="pointer-events-none select-none plant-float text-2xl absolute right-6 md:right-24 top-2/3 text-emerald-100/70"
+      style="animation-delay: 6.1s"
+    >
+      🌿
+    </div>
+    <div
+      class="pointer-events-none select-none plant-float text-2xl absolute left-1/3 top-16 text-emerald-100/80"
+      style="animation-delay: 1.9s"
+    >
+      🌸
+    </div>
+    <div
+      class="pointer-events-none select-none plant-float text-2xl absolute right-1/2 top-20 text-emerald-100/75"
+      style="animation-delay: 2.7s"
+    >
+      🍀
+    </div>
+    <div
+      class="pointer-events-none select-none plant-float text-3xl absolute left-1/5 md:left-1/4 top-1/2 text-emerald-100/80"
+      style="animation-delay: 4.8s"
+    >
+      🌸
+    </div>
+    <div
+      class="pointer-events-none select-none plant-float text-3xl absolute right-1/5 md:right-1/4 top-1/2 text-emerald-100/80"
+      style="animation-delay: 5.6s"
+    >
+      🍃
+    </div>
+
+    <!-- 主内容 -->
+    <div
+      class="main-shell w-full flex flex-col items-center justify-center gap-4 md:gap-6"
+    >
+      <!-- 顶部标题栏 -->
+      <header
+        class="w-full max-w-5xl flex items-center justify-between text-emerald-50/90 drop-shadow-lg"
+      >
+        <div
+          class="inline-flex items-baseline gap-3 bg-emerald-900/40 px-4 py-2 rounded-2xl backdrop-blur"
+        >
+          <span class="text-xs font-semibold tracking-[0.25em] uppercase"
+            >Forest Contract</span
+          >
+          <span class="hidden sm:inline text-xs text-emerald-100/80"
+            >一款关于馈赠与共生的链上小森林</span
+          >
+        </div>
+        <span class="hidden sm:inline text-[10px] text-emerald-100/70"
+          >Testnet · Experimental On-chain Garden</span
+        >
+      </header>
+
+      <!-- 主卡片 -->
+      <div
+        class="w-full max-w-4xl bg-forest-card bg-white/70 backdrop-blur-xl rounded-[2.5rem] shadow-2xl shadow-emerald-900/30 border border-emerald-50/60 overflow-hidden relative"
+      >
+        <!-- 背景光晕 -->
+        <div
+          class="glow-orb absolute -top-24 -left-24 w-64 h-64 opacity-60 pointer-events-none"
+        ></div>
+        <div
+          class="glow-orb absolute -bottom-32 right-0 w-72 h-72 opacity-40 pointer-events-none"
+        ></div>
+
+        <!-- 顶部信息条：名称 & 余额 -->
+        <div
+          class="px-8 pt-8 pb-4 flex flex-col md:flex-row md:items-end md:justify-between gap-4 relative z-10"
+        >
+          <div>
+            <p
+              class="text-emerald-700 text-[11px] font-bold tracking-[0.2em] uppercase"
+            >
+              Forest Contract
+            </p>
+            <h1
+              id="stageName"
+              class="mt-1 text-2xl md:text-3xl font-bold text-emerald-950"
+            >
+              加载中...
+            </h1>
+            <p class="mt-1 text-xs text-emerald-700/80">
+              随着每一次注入与赠与，植物会从种子成长为守护整片森林的古树。
+            </p>
+          </div>
+          <div class="text-right space-y-1">
+            <p class="text-[10px] text-emerald-700 font-bold uppercase">
+              My Balance
+            </p>
+            <p class="text-xl font-semibold text-emerald-900">
+              <span id="userBalance">0</span>
+              <small id="coinSymbol" class="text-xs align-middle ml-1"
+                >FOREST</small
+              >
+            </p>
+            <p
+              id="walletAddr"
+              class="text-[10px] text-emerald-700/70 mt-1"
+              title=""
+            ></p>
+            <p class="text-[10px] text-emerald-800/80 mt-1">
+              已种植：<span id="treesPlanted">0</span> 棵小树
+            </p>
+          </div>
+        </div>
+
+        <!-- 中部：成长展示 & 状态进度 -->
+        <div
+          class="px-8 pb-6 md:pb-8 grid md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] gap-8 items-center relative z-10"
+        >
+          <!-- 成长展示区 -->
+          <div class="flex flex-col items-center justify-center text-center">
+            <div
+              class="relative flex items-center justify-center w-40 h-40 md:w-48 md:h-48 mb-4"
+            >
+              <div
+                class="absolute inset-0 rounded-full bg-emerald-100/70 blur-xl"
+              ></div>
+              <div
+                id="plantIcon"
+                class="relative text-7xl md:text-8xl plant-float drop-shadow-2xl"
+              >
+                🌑
+              </div>
+            </div>
+            <p
+              id="stageDesc"
+              class="text-sm text-emerald-700/90 italic max-w-xs leading-relaxed"
+            >
+              请连接钱包以开启契约
+            </p>
+          </div>
+
+          <!-- 状态与进度区 -->
+          <div class="space-y-5">
+            <div>
+              <div
+                class="flex items-center justify-between text-[10px] text-emerald-800 font-bold uppercase mb-2"
+              >
+                <span>进化进度 (EXP)</span>
+                <span id="expText">0 / 100</span>
+              </div>
+              <div
+                class="relative w-full h-3 bg-emerald-50 rounded-full overflow-hidden shadow-inner"
+              >
+                <div
+                  id="progressBar"
+                  class="progress-fill h-full bg-gradient-to-r from-emerald-400 via-emerald-500 to-emerald-600 w-0"
+                ></div>
+                <!-- 阶段刻度点，仅展示，不影响逻辑 -->
+                <div
+                  class="absolute inset-0 flex justify-between px-1 pointer-events-none"
+                >
+                  <span class="w-1 h-1 rounded-full bg-emerald-900/40"></span>
+                  <span class="w-1 h-1 rounded-full bg-emerald-900/40"></span>
+                  <span class="w-1 h-1 rounded-full bg-emerald-900/40"></span>
+                  <span class="w-1 h-1 rounded-full bg-emerald-900/40"></span>
+                  <span class="w-1 h-1 rounded-full bg-emerald-900/40"></span>
+                </div>
+              </div>
+              <p class="mt-2 text-[11px] text-emerald-800/80 leading-relaxed">
+                每一份养分都会被记录在链上。当总 EXP
+                穿过刻度点时，植物将进入新的成长阶段。
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- 底部操作区：连接 + 注入 + 转赠 -->
+        <div
+          class="px-8 pb-6 md:pb-7 pt-4 md:pt-1 space-y-4 md:space-y-4 bg-gradient-to-t from-emerald-50/90 via-emerald-50/70 to-transparent relative z-10"
+        >
+          <button
+            id="connectBtn"
+            class="w-full py-4 bg-emerald-700 text-emerald-50 rounded-2xl font-bold shadow-lg shadow-emerald-300/40 hover:bg-emerald-800 active:scale-[0.99] transition-all"
+          >
+            连接 MetaMask 钱包
+          </button>
+
+          <div
+            id="gameActions"
+            class="hidden animate-in fade-in duration-500 space-y-6 md:space-y-4"
+          >
+            <!-- 向祭坛注入养分 -->
+            <div
+              class="grid md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-3 md:gap-4 items-center"
+            >
+              <div class="relative group">
+                <input
+                  id="injectAmount"
+                  type="number"
+                  placeholder="注入养分数量..."
+                  class="w-full px-6 py-4 bg-emerald-50 border-2 border-transparent focus:border-emerald-400 focus:bg-white rounded-2xl outline-none transition-all text-emerald-900 font-medium text-sm"
+                />
+                <button
+                  onclick="injectNutrients()"
+                  class="absolute right-2 top-2 bottom-2 px-6 bg-emerald-900 text-emerald-50 rounded-xl text-sm font-bold hover:bg-black active:scale-[0.97] transition-all"
+                >
+                  注入
+                </button>
+              </div>
+              <p
+                class="text-[11px] text-emerald-800/80 leading-relaxed md:text-right"
+              >
+                将养分注入森林祭坛以积累 EXP，推动你的植物进化。
+              </p>
+            </div>
+
+            <!-- 待领取奖励模块（有 pendingRewards 时显示） -->
+            <div
+              id="rewardPanel"
+              class="hidden bg-emerald-50/80 border border-emerald-200 rounded-2xl p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3"
+            >
+              <div class="text-emerald-900">
+                <p class="text-[10px] font-bold uppercase text-emerald-700">
+                  Reward
+                </p>
+                <p class="text-sm font-semibold">
+                  待领取奖励：
+                  <span id="pendingRewardEth" class="font-bold">0</span>
+                  <span class="ml-1 text-xs">SepETH</span>
+                </p>
+                <p class="text-[11px] text-emerald-800/80">
+                  种树后奖励会进入待领取状态，点击按钮将发起一笔新的领取交易。
+                </p>
+              </div>
+              <button
+                id="claimRewardBtn"
+                onclick="claimRewardFromContract()"
+                class="inline-flex justify-center items-center px-5 py-3 bg-emerald-700 text-white rounded-xl text-xs font-bold hover:bg-emerald-800 active:scale-[0.97] transition-all shadow-md shadow-emerald-300/40"
+              >
+                领取奖励
+              </button>
+            </div>
+
+            <!-- 养分转赠模块 -->
+            <div
+              class="pt-4 md:pt-5 border-t border-dashed border-emerald-200 space-y-3 text-emerald-900"
+            >
+              <p class="text-[10px] text-emerald-700 font-bold uppercase">
+                养分转赠 (Trade)
+              </p>
+              <div
+                class="grid md:grid-cols-[minmax(0,1.3fr)_minmax(0,1.1fr)] gap-3 md:gap-4"
+              >
+                <input
+                  id="transferTo"
+                  type="text"
+                  placeholder="对方钱包地址（0x...）"
+                  class="w-full px-4 py-3 bg-emerald-50 border-2 border-transparent focus:border-emerald-400 focus:bg-white rounded-2xl outline-none transition-all text-[11px]"
+                />
+                <div class="relative group">
+                  <input
+                    id="transferAmount"
+                    type="number"
+                    placeholder="赠送养分数量..."
+                    class="w-full px-6 py-4 bg-emerald-50 border-2 border-transparent focus:border-emerald-400 focus:bg-white rounded-2xl outline-none transition-all text-emerald-900 font-medium text-sm"
+                  />
+                  <button
+                    onclick="transferNutrients()"
+                    class="absolute right-2 top-2 bottom-2 px-6 bg-emerald-600 text-emerald-50 rounded-xl text-sm font-bold hover:bg-emerald-800 active:scale-[0.97] transition-all"
+                  >
+                    赠送
+                  </button>
+                </div>
+              </div>
+              <p class="text-[11px] text-emerald-700/80 leading-relaxed">
+                将自己的一部分养分送给其他旅者，让更多伙伴一同参与这片森林的守护。
+              </p>
+            </div>
+
+            <!-- 合约管理模块：仅 owner 会显示 -->
+            <div
+              id="ownerPanel"
+              class="hidden pt-4 md:pt-5 border-t border-dashed border-amber-200 space-y-4 text-amber-900"
+            >
+              <p class="text-[10px] text-amber-700 font-bold uppercase">
+                合约管理 (Owner)
+              </p>
+              <p class="text-[11px] text-amber-800/90 leading-relaxed">
+                你是这片森林祭坛的创建者，可以管理奖励池的资金。普通玩家不会看到这一模块。
+              </p>
+
+              <!-- 余额显示 -->
+              <div class="bg-amber-50 rounded-xl p-3">
+                <p class="text-[11px] text-amber-800/80">
+                  祭坛奖励池余额：
+                  <span
+                    id="contractBalance"
+                    class="font-semibold text-amber-900"
+                    >-</span
+                  >
+                  <span class="ml-1">SepETH</span>
+                </p>
+              </div>
+
+              <!-- 充值模块 -->
+              <div class="space-y-2">
+                <p class="text-[10px] text-amber-700 font-bold uppercase">
+                  充值奖励池
+                </p>
+                <div class="flex gap-2">
+                  <input
+                    id="depositAmount"
+                    type="number"
+                    step="0.01"
+                    placeholder="充值金额 (SepETH)..."
+                    class="flex-1 px-4 py-2.5 bg-amber-50 border-2 border-transparent focus:border-amber-400 focus:bg-white rounded-xl outline-none transition-all text-amber-900 text-sm"
+                  />
+                  <button
+                    onclick="depositToContract()"
+                    class="px-5 py-2.5 bg-green-600 text-white rounded-xl text-xs font-bold hover:bg-green-700 active:scale-[0.97] transition-all"
+                  >
+                    充值
+                  </button>
+                </div>
+              </div>
+
+              <!-- 提取模块 -->
+              <div class="space-y-2">
+                <p class="text-[10px] text-amber-700 font-bold uppercase">
+                  提取资金
+                </p>
+                <div class="flex gap-2">
+                  <input
+                    id="withdrawAmount"
+                    type="number"
+                    step="0.01"
+                    placeholder="提取金额 (SepETH)，0=全部..."
+                    class="flex-1 px-4 py-2.5 bg-amber-50 border-2 border-transparent focus:border-amber-400 focus:bg-white rounded-xl outline-none transition-all text-amber-900 text-sm"
+                  />
+                  <button
+                    onclick="withdrawFromContract()"
+                    class="px-5 py-2.5 bg-amber-600 text-white rounded-xl text-xs font-bold hover:bg-amber-700 active:scale-[0.97] transition-all"
+                  >
+                    提取
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div
+      id="toast"
+      class="fixed bottom-6 px-6 py-3 bg-gray-900 text-white text-xs rounded-full opacity-0 transition-opacity pointer-events-none"
+    ></div>
+
+    <script>
+      let provider, signer, contract;
+      let treesPlanted = 0; // 链上记录的已完成小树数量
+
+      function showToast(msg) {
+        const t = document.getElementById("toast");
+        t.innerText = msg;
+        t.classList.remove("opacity-0");
+        setTimeout(() => t.classList.add("opacity-0"), 3000);
+      }
+
+      // 种树成功时的庆祝动画：烟花 + 飘落植物 + 大额奖励展示
+      function triggerPlantCelebration(treesCompleted, rewardWeiDiff) {
+        try {
+          // 防止叠加过多，先移除旧的
+          const existing = document.getElementById("celebrateOverlay");
+          if (existing) existing.remove();
+
+          const overlay = document.createElement("div");
+          overlay.id = "celebrateOverlay";
+          overlay.className = "celebrate-overlay";
+
+          // 中央奖励卡片
+          const card = document.createElement("div");
+          card.className =
+            "pointer-events-auto relative bg-emerald-900/95 text-emerald-50 px-8 py-6 rounded-3xl shadow-2xl shadow-emerald-900/60 border border-emerald-400/60 flex flex-col items-center justify-center gap-2";
+
+          const title = document.createElement("div");
+          title.className =
+            "text-xs tracking-[0.25em] uppercase text-emerald-200/90";
+          title.innerText = "Forest Gift";
+
+          const line1 = document.createElement("div");
+          line1.className = "text-base md:text-lg font-semibold mt-1";
+          line1.innerText = `恭喜种植了 ${treesCompleted} 棵古树，森林已为你准备好奖励！`;
+
+          const rewardLine = document.createElement("div");
+          rewardLine.className =
+            "mt-2 text-xs text-emerald-100/80 tracking-wide";
+
+          let rewardText = "";
+          if (typeof rewardWeiDiff === "bigint" && rewardWeiDiff > 0n) {
+            const rewardEth = Number(ethers.formatEther(rewardWeiDiff)).toFixed(
+              5
+            );
+            rewardText = `${rewardEth} SepETH`;
+          }
+
+          if (rewardText) {
+            const rewardAmount = document.createElement("div");
+            rewardAmount.className =
+              "mt-1 text-3xl md:text-4xl font-extrabold text-emerald-200 drop-shadow-[0_0_14px_rgba(16,185,129,0.95)]";
+            rewardAmount.innerText = rewardText;
+
+            const rewardHint = document.createElement("div");
+            rewardHint.className =
+              "mt-1 text-[11px] text-emerald-100/85 italic";
+            rewardHint.innerText = "奖励已进入待领取池，可在下方模块中领取。";
+
+            rewardLine.innerText = "本次森林赐予你：";
+            card.appendChild(title);
+            card.appendChild(line1);
+            card.appendChild(rewardLine);
+            card.appendChild(rewardAmount);
+            card.appendChild(rewardHint);
+          } else {
+            rewardLine.innerText = "森林已记录你的馈赠与守护。";
+            card.appendChild(title);
+            card.appendChild(line1);
+            card.appendChild(rewardLine);
+          }
+
+          overlay.appendChild(card);
+
+          // 简单烟花效果：四个方向的光圈
+          const fireworkPositions = [
+            { top: "15%", left: "20%" },
+            { top: "18%", right: "18%" },
+            { bottom: "18%", left: "22%" },
+            { bottom: "16%", right: "20%" },
+          ];
+          fireworkPositions.forEach((pos) => {
+            const fw = document.createElement("div");
+            fw.className = "celebrate-firework";
+            Object.assign(fw.style, pos);
+            overlay.appendChild(fw);
+          });
+
+          // 从顶部飘落的植物表情
+          const emojis = ["🌿", "🍃", "🌸", "🍀", "🌲", "🌴", "🌳"];
+          for (let i = 0; i < 22; i++) {
+            const span = document.createElement("span");
+            span.className = "celebrate-fall";
+            span.innerText = emojis[i % emojis.length];
+            span.style.left = Math.random() * 100 + "%";
+            span.style.animationDelay = (Math.random() * 0.8).toFixed(2) + "s";
+            span.style.animationDuration =
+              (1.8 + Math.random() * 0.9).toFixed(2) + "s";
+            overlay.appendChild(span);
+          }
+
+          document.body.appendChild(overlay);
+
+          // 2.5 秒后自动移除
+          setTimeout(() => {
+            overlay.remove();
+          }, 5000);
+        } catch (e) {
+          console.warn("触发庆祝动画失败：", e);
+        }
+      }
+
+      async function updateUI() {
+        const address = await signer.getAddress();
+
+        // 更新基础信息：展示钱包可用 FOREST（由 SepETH 余额折算）
+        try {
+          const balanceWei = await provider.getBalance(address);
+          // 1 FOREST = 0.0001 SepETH = 10^14 wei
+          const unitWei = ethers.parseEther("0.0001");
+          const forestBalance = balanceWei / unitWei; // BigInt 整除
+          document.getElementById("userBalance").innerText =
+            forestBalance.toString();
+        } catch (e) {
+          console.warn("读取 ETH 余额失败：", e);
+        }
+        document.getElementById("coinSymbol").innerText = "FOREST";
+        // 地址只显示前6位和后4位，中间用省略号
+        const shortAddr = `${address.slice(0, 6)}...${address.slice(-4)}`;
+        const addrElement = document.getElementById("walletAddr");
+        addrElement.innerText = `ID: ${shortAddr}`;
+        addrElement.title = address; // 鼠标悬停显示完整地址
+
+        // 检查是否为合约 owner，用于控制 ownerPanel 的显示
+        try {
+          const owner = await contract.owner();
+          const isOwner = owner.toLowerCase() === address.toLowerCase();
+          const panel = document.getElementById("ownerPanel");
+          if (panel) {
+            if (isOwner) {
+              panel.classList.remove("hidden");
+              // 更新祭坛余额（SepETH）
+              try {
+                const altarBalanceWei = await provider.getBalance(
+                  CONTRACT_ADDRESS
+                );
+                const altarBalanceEth = Number(
+                  ethers.formatEther(altarBalanceWei)
+                ).toFixed(4);
+                document.getElementById("contractBalance").innerText =
+                  altarBalanceEth;
+              } catch (e) {
+                console.warn("读取合约余额失败：", e);
+              }
+            } else {
+              panel.classList.add("hidden");
+            }
+          }
+        } catch (e) {
+          console.warn("读取 owner 失败：", e);
+          const panel = document.getElementById("ownerPanel");
+          if (panel) panel.classList.add("hidden");
+        }
+
+        // 读取已种植棵树数量（链上）
+        try {
+          const planted = await contract.plantedCount(address);
+          treesPlanted = planted.toString();
+          document.getElementById("treesPlanted").innerText = treesPlanted;
+        } catch (e) {
+          // 如果合约暂未升级，避免打断体验
+          console.warn("读取 plantedCount 失败：", e);
+        }
+
+        // 读取待领取奖励（链上），有值就显示“领取奖励”模块
+        try {
+          const pendingWei = await contract.pendingRewards(address);
+          const rewardPanel = document.getElementById("rewardPanel");
+          if (pendingWei && pendingWei > 0n) {
+            const pendingEth = Number(ethers.formatEther(pendingWei)).toFixed(
+              6
+            );
+            document.getElementById("pendingRewardEth").innerText = pendingEth;
+            rewardPanel.classList.remove("hidden");
+          } else {
+            rewardPanel.classList.add("hidden");
+          }
+        } catch (e) {
+          console.warn("读取 pendingRewards 失败：", e);
+          const rewardPanel = document.getElementById("rewardPanel");
+          if (rewardPanel) rewardPanel.classList.add("hidden");
+        }
+
+        // 处理进化逻辑：EXP 完全由合约记录
+        let expValue = 0;
+        try {
+          const currentExp = await contract.exp(address);
+          expValue = parseInt(currentExp.toString(), 10) || 0;
+        } catch (e) {
+          console.warn("读取 exp 失败：", e);
+        }
+
+        // 如果 EXP 达到或超过 500，显示古树（即使合约可能还没结算）
+        // 如果已种树数量 > 0，说明至少完成过一棵树，即使当前 EXP < 500，也显示"已完成 X 棵树"的状态
+        let currentStage = EVOLUTION_STAGES[0];
+
+        // 优先检查是否达到最高阶段
+        if (expValue >= MAX_EXP) {
+          currentStage = EVOLUTION_STAGES[EVOLUTION_STAGES.length - 1]; // 森之古树
+        } else {
+          // 否则按正常阶段判断
+          for (let stage of EVOLUTION_STAGES) {
+            if (expValue >= stage.min) currentStage = stage;
+          }
+        }
+
+        // 更新视觉
+        document.getElementById("stageName").innerText = currentStage.name;
+        document.getElementById("stageDesc").innerText = currentStage.desc;
+        document.getElementById("plantIcon").innerText = currentStage.icon;
+        document.getElementById(
+          "expText"
+        ).innerText = `${expValue} / ${MAX_EXP}`;
+
+        const progress = Math.min((expValue / MAX_EXP) * 100, 100);
+        document.getElementById("progressBar").style.width = progress + "%";
+      }
+
+      async function connect() {
+        if (window.ethereum) {
+          try {
+            provider = new ethers.BrowserProvider(window.ethereum);
+            await provider.send("eth_requestAccounts", []);
+            signer = await provider.getSigner();
+            contract = new ethers.Contract(
+              CONTRACT_ADDRESS,
+              CONTRACT_ABI,
+              signer
+            );
+
+            document.getElementById("connectBtn").classList.add("hidden");
+            document.getElementById("gameActions").classList.remove("hidden");
+
+            updateUI();
+            showToast("🍀 契约已签订");
+          } catch (e) {
+            console.error("连接失败详细错误：", e);
+            showToast(
+              "连接失败: " + (e.reason || e.data || e.message || "未知错误")
+            );
+          }
+        } else {
+          showToast("未检测到钱包");
+        }
+      }
+
+      async function injectNutrients() {
+        const rawAmount = document.getElementById("injectAmount").value.trim();
+        if (!rawAmount || Number(rawAmount) <= 0)
+          return showToast("请输入有效的养分数量");
+
+        try {
+          const address = await signer.getAddress();
+
+          // 记录注入前的状态
+          let oldPlantedCount = 0;
+          let oldExp = 0;
+          let oldPending = 0n;
+          try {
+            oldPlantedCount =
+              parseInt((await contract.plantedCount(address)).toString(), 10) ||
+              0;
+            oldExp =
+              parseInt((await contract.exp(address)).toString(), 10) || 0;
+            oldPending = await contract.pendingRewards(address);
+          } catch (e) {
+            console.warn("读取注入前状态失败：", e);
+          }
+
+          showToast("⏳ 正在引导养分流向森林祭坛...");
+
+          // 1 养分 = 0.0001 SepETH
+          const unitWei = ethers.parseEther("0.0001");
+          const nutrients = BigInt(rawAmount);
+          const value = unitWei * nutrients;
+
+          const tx = await signer.sendTransaction({
+            to: ALTAR_ADDRESS,
+            value,
+          });
+          await tx.wait();
+
+          // 轮询检查状态变化，最多等待 5 秒
+          let newPlantedCount = oldPlantedCount;
+          let newExp = oldExp;
+          let attempts = 0;
+          const maxAttempts = 10;
+
+          while (attempts < maxAttempts) {
+            await new Promise((resolve) => setTimeout(resolve, 500)); // 每次等待 500ms
+
+            try {
+              newPlantedCount =
+                parseInt(
+                  (await contract.plantedCount(address)).toString(),
+                  10
+                ) || 0;
+              newExp =
+                parseInt((await contract.exp(address)).toString(), 10) || 0;
+
+              // 如果种树数量增加了，说明完成了树，可以退出循环
+              if (newPlantedCount > oldPlantedCount) {
+                break;
+              }
+
+              // 如果 EXP 增加了但还没完成树，也说明状态已更新，可以退出
+              if (newExp !== oldExp) {
+                break;
+              }
+            } catch (e) {
+              console.warn("读取状态失败：", e);
+            }
+
+            attempts++;
+          }
+
+          // 如果种树数量增加了，说明完成了树
+          if (newPlantedCount > oldPlantedCount) {
+            const treesCompleted = newPlantedCount - oldPlantedCount;
+
+            // 先临时显示古树图标，触发庆祝动画
+            const plantIcon = document.getElementById("plantIcon");
+            const stageName = document.getElementById("stageName");
+            const stageDesc = document.getElementById("stageDesc");
+            const expText = document.getElementById("expText");
+            const progressBar = document.getElementById("progressBar");
+
+            // 临时显示古树（即使 exp 已经是 0）
+            const finalStage = EVOLUTION_STAGES[EVOLUTION_STAGES.length - 1];
+            plantIcon.innerText = finalStage.icon;
+            stageName.innerText = finalStage.name;
+            stageDesc.innerText = `🎉 恭喜！你完成了 ${treesCompleted} 棵古树！`;
+            expText.innerText = `${MAX_EXP} / ${MAX_EXP}`; // 显示满进度
+            progressBar.style.width = "100%"; // 进度条满格
+
+            // 触发局部庆祝动画
+            plantIcon.classList.add("tree-celebrate");
+
+            // 计算本次大致新增的奖励金额（pendingRewards 差值）
+            let rewardDiff = 0n;
+            try {
+              const newPending = await contract.pendingRewards(address);
+              if (
+                typeof newPending === "bigint" &&
+                typeof oldPending === "bigint" &&
+                newPending > oldPending
+              ) {
+                rewardDiff = newPending - oldPending;
+              }
+            } catch (e) {
+              console.warn("读取奖励变化失败：", e);
+            }
+
+            // 触发全屏庆祝动画（烟花 + 飘落植物 + 大额奖励）
+            triggerPlantCelebration(treesCompleted, rewardDiff);
+
+            // 合约会自动把本次奖励累加到 pendingRewards
+            showToast(
+              `🎉 恭喜！你完成了 ${treesCompleted} 棵古树！森林已为你准备好奖励 💰`
+            );
+
+            // 清空输入框
+            document.getElementById("injectAmount").value = "";
+
+            // 等待动画完成后更新 UI（显示新的种子状态）
+            setTimeout(async () => {
+              plantIcon.classList.remove("tree-celebrate");
+              await updateUI(); // 从链上重新读取 exp 和 plantedCount，会显示新的种子状态
+            }, 2000); // 延长到 2 秒，让用户看清楚古树
+          } else {
+            showToast("✨ 注入成功！森林感受到了新的养分");
+            document.getElementById("injectAmount").value = "";
+            await updateUI(); // 从链上重新读取 exp 和 plantedCount
+          }
+        } catch (e) {
+          showToast("注入中断: " + (e.reason || e.message || "未知错误"));
+        }
+      }
+
+      // 将养分赠送给其他玩家（按 0.0001 SepETH 作为 1 养分单位）
+      async function transferNutrients() {
+        const to = document.getElementById("transferTo").value.trim();
+        const amount = document.getElementById("transferAmount").value.trim();
+
+        if (!to) return showToast("请输入对方钱包地址");
+        if (!amount || Number(amount) <= 0) {
+          return showToast("请输入有效的转赠数量");
+        }
+
+        // 地址格式简单校验（如果 ethers 提供 isAddress 就用它）
+        try {
+          if (ethers && ethers.isAddress && !ethers.isAddress(to)) {
+            return showToast("钱包地址格式不正确");
+          }
+        } catch (_) {}
+
+        // 检查是否转给自己
+        const myAddress = await signer.getAddress();
+        if (to.toLowerCase() === myAddress.toLowerCase()) {
+          return showToast("不能转赠给自己，请使用注入功能");
+        }
+
+        // 检查是否转给祭坛（应该用注入功能）
+        if (to.toLowerCase() === ALTAR_ADDRESS.toLowerCase()) {
+          return showToast("转给祭坛请使用注入功能");
+        }
+
+        try {
+          showToast("⏳ 正在将养分送往同伴...");
+
+          // 1 养分 = 0.0001 SepETH
+          const unitWei = ethers.parseEther("0.0001");
+          const nutrients = BigInt(amount);
+          const value = unitWei * nutrients;
+
+          const tx = await signer.sendTransaction({
+            to,
+            value,
+          });
+          await tx.wait();
+
+          showToast(`🎁 赠送成功！${amount} 养分已送达对方`);
+
+          document.getElementById("transferTo").value = "";
+          document.getElementById("transferAmount").value = "";
+          await updateUI(); // 刷新显示
+        } catch (e) {
+          showToast("转赠失败: " + (e.reason || e.message || "未知错误"));
+        }
+      }
+
+      // 用户手动领取奖励（发起一笔新的交易）
+      async function claimRewardFromContract() {
+        try {
+          const btn = document.getElementById("claimRewardBtn");
+          if (btn) btn.disabled = true;
+
+          showToast("⏳ 正在领取奖励...");
+          const tx = await contract.claimReward();
+          await tx.wait();
+          showToast("✅ 奖励已到账！");
+          await updateUI();
+        } catch (e) {
+          showToast("领取失败: " + (e.reason || e.message || "未知错误"));
+        } finally {
+          const btn = document.getElementById("claimRewardBtn");
+          if (btn) btn.disabled = false;
+        }
+      }
+
+      // Owner 往合约充值奖励池
+      async function depositToContract() {
+        try {
+          const address = await signer.getAddress();
+          const owner = await contract.owner();
+          if (owner.toLowerCase() !== address.toLowerCase()) {
+            return showToast("❌ 只有祭坛创建者可以充值");
+          }
+
+          const amountStr = document
+            .getElementById("depositAmount")
+            .value.trim();
+          if (!amountStr || Number(amountStr) <= 0) {
+            return showToast("请输入有效的充值金额");
+          }
+
+          showToast("⏳ 正在往奖励池充值...");
+
+          const value = ethers.parseEther(amountStr);
+          const tx = await contract.depositToPool({ value });
+          await tx.wait();
+
+          showToast(`✅ 充值成功！已向奖励池添加 ${amountStr} SepETH`);
+          document.getElementById("depositAmount").value = "";
+          await updateUI();
+        } catch (e) {
+          showToast("充值失败: " + (e.reason || e.message || "未知错误"));
+        }
+      }
+
+      // Owner 从合约提取资金
+      async function withdrawFromContract() {
+        try {
+          const address = await signer.getAddress();
+          const owner = await contract.owner();
+          if (owner.toLowerCase() !== address.toLowerCase()) {
+            return showToast("❌ 只有祭坛创建者可以提取");
+          }
+
+          const amountStr = document
+            .getElementById("withdrawAmount")
+            .value.trim();
+          let amountWei = 0n; // 0 表示提取全部
+
+          if (amountStr && Number(amountStr) > 0) {
+            amountWei = ethers.parseEther(amountStr);
+          }
+
+          showToast("⏳ 正在从祭坛提取 SepETH...");
+
+          const tx = await contract.withdraw(address, amountWei);
+          await tx.wait();
+
+          const displayAmount =
+            amountStr && Number(amountStr) > 0 ? amountStr : "全部";
+          showToast(`✅ 提取成功！已提取 ${displayAmount} SepETH`);
+          document.getElementById("withdrawAmount").value = "";
+          await updateUI();
+        } catch (e) {
+          showToast("提取失败: " + (e.reason || e.message || "未知错误"));
+        }
+      }
+
+      document.getElementById("connectBtn").addEventListener("click", connect);
+    </script>
+  </body>
+</html>
